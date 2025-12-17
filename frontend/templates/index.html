@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Driver Map</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin=""
+    />
+
+<style>
+    html, body { height: 100%; margin: 0; }
+    #map { width: 100%; height: 100%; }
+    #dashboard {
+        position: absolute;
+        top: 12px;
+        left: 12px;
+        background: rgba(0, 0, 0, 0.7);
+        color: #fff;
+        padding: 10px 12px;
+        border-radius: 8px;
+        font-family: Arial, sans-serif;
+        font-size: 14px;
+        max-width: 260px;
+        z-index: 1000;
+    }
+    #dashboard h3 {
+        margin: 0 0 6px 0;
+        font-size: 15px;
+    }
+    #dashboard ul {
+        list-style: none;
+        padding: 0;
+        margin: 6px 0 0 0;
+        max-height: 180px;
+        overflow-y: auto;
+    }
+    #dashboard li {
+        margin: 2px 0;
+        padding: 2px 0;
+        border-bottom: 1px solid rgba(255,255,255,0.1);
+    }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="dashboard">
+    <h3>Driver Dashboard</h3>
+    <div id="summary"></div>
+    <div id="highlight-info"></div>
+    <div id="drivers-list"></div>
+</div>
+
+<script
+  src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+  crossorigin=""
+></script>
+
+<script>
+    const map = L.map('map').setView([45.464211, 9.191383], 13);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    const driverMarkers = {};
+    let highlightPolyline = null;
+
+    function renderDashboard(drivers, highlight) {
+        const summaryEl = document.getElementById('summary');
+        const highlightEl = document.getElementById('highlight-info');
+        const driversEl = document.getElementById('drivers-list');
+
+        summaryEl.innerHTML = `Total drivers: <strong>${drivers.length}</strong>`;
+
+        if (highlight && highlight.driver_id) {
+            highlightEl.innerHTML = `Highlight: Driver <strong>${highlight.driver_id}</strong> en route`;
+        } else {
+            highlightEl.innerHTML = `Highlight: none`;
+        }
+
+        const listItems = drivers.map(d => {
+            return `<li>Driver ${d.id} — lat: ${d.lat.toFixed(4)}, lon: ${d.lon.toFixed(4)}</li>`;
+        }).join('');
+        driversEl.innerHTML = `<ul>${listItems}</ul>`;
+    }
+
+    function updateMap(state) {
+        const drivers = state.drivers || [];
+        const highlight = state.highlight || null;
+
+        drivers.forEach(d => {
+            const id = d.id;
+            const lat = d.lat;
+            const lon = d.lon;
+
+            if (!driverMarkers[id]) {
+                const marker = L.circleMarker([lat, lon], {
+                    radius: 8,
+                    color: 'blue',
+                    weight: 2,
+                    fillColor: 'blue',
+                    fillOpacity: 0.7
+                }).addTo(map);
+                marker.bindPopup("Driver " + id);
+                driverMarkers[id] = marker;
+            } else {
+                driverMarkers[id].setLatLng([lat, lon]);
+            }
+        });
+
+        Object.values(driverMarkers).forEach(m => {
+            m.setStyle({
+                radius: 8,
+                color: 'blue',
+                fillColor: 'blue',
+                fillOpacity: 0.7
+            });
+        });
+
+        if (highlightPolyline) {
+            map.removeLayer(highlightPolyline);
+            highlightPolyline = null;
+        }
+
+        if (highlight && highlight.driver_id && highlight.route) {
+            const driverId = highlight.driver_id;
+            const marker = driverMarkers[driverId];
+
+            if (marker) {
+                marker.setStyle({
+                    radius: 10,
+                    color: 'red',
+                    fillColor: 'red',
+                    fillOpacity: 0.9
+                });
+                marker.bringToFront();
+            }
+
+            const latlngs = highlight.route.map(p => [p.lat, p.lon]);
+            highlightPolyline = L.polyline(latlngs, { weight: 4 }).addTo(map);
+
+            const bounds = L.latLngBounds(latlngs);
+            if (marker) bounds.extend(marker.getLatLng());
+            map.fitBounds(bounds, {padding: [40, 40]});
+        }
+
+        renderDashboard(drivers, highlight);
+    }
+
+    async function pollState() {
+        try {
+            const res = await fetch('/api/state');
+            const data = await res.json();
+            updateMap(data);
+        } catch (e) {
+            console.error("Error /api/state:", e);
+        } finally {
+            setTimeout(pollState, 1000);
+        }
+    }
+
+    pollState();
+</script>
+</body>
+</html>

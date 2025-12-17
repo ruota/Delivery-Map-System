@@ -1,0 +1,74 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16
+    container_name: delivery_db
+    environment:
+      POSTGRES_DB: delivery
+      POSTGRES_USER: delivery
+      POSTGRES_PASSWORD: delivery
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U delivery -d delivery"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  osrm:
+    image: osrm/osrm-backend
+    container_name: delivery_osrm
+    command: >
+      bash -c "
+        if [ ! -f /data/lombardia-latest.osrm ]; then
+          osrm-extract -p /opt/car.lua /data/lombardia-latest.osm.pbf &&
+          osrm-partition /data/lombardia-latest.osrm &&
+          osrm-customize /data/lombardia-latest.osrm;
+        fi &&
+        osrm-routed --algorithm mld /data/lombardia-latest.osrm
+      "
+    volumes:
+      - ./osrm-data:/data
+    ports:
+      - "5000:5000"
+    depends_on:
+      - db
+
+  frontend:
+    build: ./frontend
+    container_name: delivery_frontend
+    environment:
+      FLASK_ENV: production
+    ports:
+      - "5001:5000"
+    depends_on:
+      - db
+
+  order_service:
+    build:
+      context: .
+      dockerfile: order_service/Dockerfile
+    container_name: delivery_order_service
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: delivery
+      DB_USER: delivery
+      DB_PASSWORD: delivery
+      OSRM_URL: http://osrm:5000
+      FRONTEND_URL: http://frontend:5000
+    ports:
+      - "8081:8081"
+    depends_on:
+      db:
+        condition: service_healthy
+      osrm:
+        condition: service_started
+      frontend:
+        condition: service_started
+
+volumes:
+  pgdata:
